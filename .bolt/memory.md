@@ -14,22 +14,27 @@
 
 - Palette: navy / teal / off-white; serif headings.
 - Paste-a-request screen with character count, sample requests, privacy notice.
-- Review screen: original request beside decision list; selecting an item highlights its source words in the request; Accept/Reject for suggested defaults.
+- Review screen: original request beside decision list; selecting an item highlights its source words; Accept/Reject for suggested defaults.
 - Outputs in three tabs (Brief, Checklist, Questions), each editable, removable, copyable.
-- Interactions: keyboard-accessible controls with visible focus, reduced-motion respected, double-submit blocking, pasted text preserved after errors.
+- Keyboard-accessible controls with visible focus, reduced-motion respected, double-submit blocking, pasted text preserved after errors.
+- UI must not change during backend work (explicit constraint).
 
 ## Decisions, constraints & rationale
 
-- Stack: Vite + React; Supabase server function for AI; Groq as the AI provider (via `GROQ_API_KEY` / `GROQ_MODEL` secrets — never store key values here).
-- Manual user edits are keyed by stable ids so they survive accept/reject actions.
-- Quote verification is pure TypeScript: normalises whitespace, capitals, curly/straight quotes; word-boundary matching; highlight positions map back to original text. Failed quotes excluded from brief/checklist. A demo ("Test the quote check") runs the same verification code.
+- Stack: Vite + React frontend; **Express (Node.js + TypeScript) backend** at `server/index.ts` with `POST /api/analyze` — migrated from a Supabase Edge Function, which has been fully removed (code, config, env vars).
+- Backend preserves prior behaviour exactly: two Groq calls, JSON Schema output, Zod validation, retry-once, quote check, and identical error messages.
+- Groq config via `.env` (`GROQ_API_KEY`, `GROQ_MODEL` default `openai/gpt-oss-120b`); key never exposed to browser or logs. `.env.example` provided without real values.
+- Request hardening: 32 KB body limit, per-IP rate limit (10/min), JSON error responses even for malformed bodies (custom Express error handler added after smoke test found HTML errors).
+- Express 5 quirk: `"*"` route path rejected; use middleware fallback for SPA/static serving instead.
+- Dev: Vite proxies `/api` to Express; `npm run dev` starts both. Production: Express serves `dist` (`npm start`).
+- Manual user edits keyed by stable ids to survive accept/reject.
+- Quote verification is pure TypeScript (whitespace/capital/quote normalisation, word-boundary matching, highlights mapped to original text); failed quotes excluded from brief/checklist. Failed-quote highlighting logic ported unchanged.
 - App must not re-process the server's already-processed response.
 - Error handling distinguishes: rate limit (with retry timing), timeout, network failure, missing API key, invalid AI output.
-- Schema tests cover `goal`/`workType` fields; 27 tests passing, type check clean, production build succeeds.
-- Per `.bolt/prompt`: follow its global instructions; no secrets in code/memory.
+- Verified after migration: 27/27 tests, typecheck clean, production build succeeds; smoke-tested endpoint paths (malformed JSON, oversized bodies, short/long text, missing key) and production static serving. No UI files touched.
 
 ## Open questions & assumptions
 
-- Supabase function deploy was blocked (tool reported "nothing to deploy" with zero functions listed — possibly stale tool state); retry needed.
-- Groq secrets not yet configured; until deploy + secrets are done, Analyse shows "service not configured" instead of live results. Full flow with a real Groq call is unverified.
-- Next step: deploy the server function, add Groq secrets, then verify end to end.
+- **Live end-to-end analysis unverified**: no Groq API key configured, so the two real AI calls and full happy-path response remain untested. User must create `.env` from `.env.example` with a real key.
+- Dev-proxy flow through the browser UI is verified by code/build only, not clicked through.
+- Next step: configure real `GROQ_API_KEY`, then verify the full analyse flow end to end.

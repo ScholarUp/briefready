@@ -1,11 +1,8 @@
 /**
- * Client calls the /analyze function through the Supabase Functions endpoint.
+ * Client calls the /api/analyze endpoint on the Express server.
  * No tables, no auth, no stored data.
  */
 import { analyzeResponseSchema, type AnalyzeResponse } from "../shared/schemas";
-
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string;
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string;
 
 export class AnalyzeClientError extends Error {
   code: string;
@@ -18,16 +15,11 @@ export class AnalyzeClientError extends Error {
 }
 
 export async function analyzeRequest(text: string): Promise<AnalyzeResponse> {
-  const endpoint = `${supabaseUrl}/functions/v1/analyze`;
   let response: Response;
   try {
-    response = await fetch(endpoint, {
+    response = await fetch("/api/analyze", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${supabaseAnonKey}`,
-        apikey: supabaseAnonKey,
-      },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ text }),
     });
   } catch {

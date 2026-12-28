@@ -5,11 +5,10 @@ export default defineConfig({
   plugins: [react()],
   server: {
     proxy: {
-      "/analyze": {
-        target: process.env.VITE_SUPABASE_URL,
+      "/api": {
+        target: "http://localhost:3000",
         changeOrigin: true,
-        rewrite: (path) => path.replace(/^\/analyze/, "/functions/v1/analyze"),
-        secure: true,
+        secure: false,
       },
     },
   },
