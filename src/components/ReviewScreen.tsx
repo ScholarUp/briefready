@@ -1,11 +1,9 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import type { ProcessedAnalysis, DecisionItem } from "../shared/outputs";
-import type { GeneratedOutputs } from "../shared/outputs";
 
 interface Props {
   requestText: string;
   analysis: ProcessedAnalysis;
-  outputs: GeneratedOutputs;
   onUpdateItem: (id: string, patch: Partial<DecisionItem>) => void;
   onContinue: () => void;
   onEditRequest: () => void;
@@ -32,6 +30,8 @@ export default function ReviewScreen({
   onContinue,
   onEditRequest,
 }: Props) {
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
   const sortedItems = useMemo(
     () => [...analysis.items].sort((a, b) => a.priority - b.priority),
     [analysis.items]
@@ -70,12 +70,12 @@ export default function ReviewScreen({
       )}
 
       <div className="mt-8 grid gap-8 lg:grid-cols-2">
-        <section aria-labelledby="original-heading">
+        <section aria-labelledby="original-heading" className="lg:sticky lg:top-6 lg:self-start">
           <h3 id="original-heading" className="font-serif text-lg text-navy">
             Original request
           </h3>
           <p className="mt-3 whitespace-pre-wrap rounded-md border border-cream-line bg-cream-card p-4 text-sm leading-relaxed text-navy">
-            <HighlightedRequest text={requestText} items={analysis.items} />
+            <HighlightedRequest text={requestText} selectedId={selectedId} items={analysis.items} />
           </p>
         </section>
 
@@ -85,7 +85,15 @@ export default function ReviewScreen({
           </h3>
           <ul className="mt-3 space-y-3">
             {sortedItems.map((item) => (
-              <DecisionCard key={item.id} item={item} onUpdate={onUpdateItem} />
+              <DecisionCard
+                key={item.id}
+                item={item}
+                selected={selectedId === item.id}
+                onSelect={() =>
+                  setSelectedId((prev) => (prev === item.id ? null : item.id))
+                }
+                onUpdate={onUpdateItem}
+              />
             ))}
           </ul>
         </section>
@@ -107,15 +115,22 @@ export default function ReviewScreen({
 function HighlightedRequest({
   text,
   items,
+  selectedId,
 }: {
   text: string;
   items: DecisionItem[];
+  selectedId: string | null;
 }) {
   if (!text) return null;
 
   const ranges = items
     .filter((i) => i.quoteStart !== null && i.quoteEnd !== null)
-    .map((i) => ({ start: i.quoteStart as number, end: i.quoteEnd as number, id: i.id }))
+    .map((i) => ({
+      start: i.quoteStart as number,
+      end: i.quoteEnd as number,
+      id: i.id,
+      selected: i.id === selectedId,
+    }))
     .sort((a, b) => a.start - b.start);
 
   const parts: React.ReactNode[] = [];
@@ -126,8 +141,12 @@ function HighlightedRequest({
     parts.push(
       <mark
         key={`m${idx}`}
-        className="rounded-sm bg-teal-wash px-0.5 text-navy"
         data-quote-for={r.id}
+        className={
+          r.selected
+            ? "rounded-sm bg-teal-soft px-0.5 font-medium text-navy ring-2 ring-teal ring-offset-1"
+            : "rounded-sm bg-teal-wash px-0.5 text-navy"
+        }
       >
         {text.slice(r.start, r.end)}
       </mark>
@@ -141,51 +160,69 @@ function HighlightedRequest({
 
 function DecisionCard({
   item,
+  selected,
+  onSelect,
   onUpdate,
 }: {
   item: DecisionItem;
+  selected: boolean;
+  onSelect: () => void;
   onUpdate: (id: string, patch: Partial<DecisionItem>) => void;
 }) {
-  const statusLabel = STATUS_LABEL[item.status];
-  const dot = STATUS_COLOR[item.status];
+  const interactive = item.status !== "unverified" && item.handling !== "none";
 
   return (
-    <li className="rounded-md border border-cream-line bg-cream-card p-4 shadow-sm">
-      <div className="flex items-start gap-3">
-        <span
-          aria-hidden="true"
-          className={`mt-1.5 h-2.5 w-2.5 flex-shrink-0 rounded-full ${dot}`}
-        />
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <p className="font-medium text-navy">{item.label}</p>
-            <span className="text-xs font-medium uppercase tracking-wide text-navy-faint">
-              {statusLabel}
+    <li
+      className={`rounded-md border bg-cream-card p-4 shadow-sm transition-shadow ${
+        selected ? "border-teal shadow" : "border-cream-line"
+      }`}
+    >
+      <button
+        type="button"
+        onClick={onSelect}
+        aria-pressed={selected}
+        className="w-full text-left focus-ring rounded-sm"
+      >
+        <span className="flex items-start gap-3">
+          <span
+            aria-hidden="true"
+            className={`mt-1.5 h-2.5 w-2.5 flex-shrink-0 rounded-full ${STATUS_COLOR[item.status]}`}
+          />
+          <span className="min-w-0 flex-1">
+            <span className="flex flex-wrap items-baseline justify-between gap-2">
+              <span className="font-medium text-navy">{item.label}</span>
+              <span className="text-xs font-medium uppercase tracking-wide text-navy-faint">
+                {STATUS_LABEL[item.status]}
+              </span>
             </span>
-          </div>
+            <span className="mt-1 block text-sm leading-relaxed text-navy-muted">{item.why}</span>
+          </span>
+        </span>
+      </button>
 
-          <p className="mt-1 text-sm leading-relaxed text-navy-muted">{item.why}</p>
+      <div className="mt-2 pl-6">
+        {item.status === "unverified" && (
+          <p className="rounded border border-status-unverifiable/40 bg-status-unverifiable/10 px-2 py-1 text-xs leading-relaxed text-navy-muted">
+            The suggested wording was not found in the request, so this point is not counted as
+            agreed. It is excluded from the brief and checklist.
+          </p>
+        )}
 
-          {item.status === "unverified" && (
-            <p className="mt-2 rounded border border-status-unverifiable/40 bg-status-unverifiable/10 px-2 py-1 text-xs text-navy-muted">
-              Could not verify this quote in the original text. Excluded from the brief and
-              checklist.
-            </p>
-          )}
+        {item.quote && item.status !== "unverified" && (
+          <blockquote className="border-l-2 border-teal pl-3 font-serif text-sm italic text-navy">
+            “{item.quote}”
+          </blockquote>
+        )}
 
-          {item.quote && item.status !== "unverified" && (
-            <blockquote className="mt-2 border-l-2 border-teal pl-3 font-serif text-sm italic text-navy">
-              “{item.quote}”
-            </blockquote>
-          )}
+        {item.handling === "ask" && item.question && item.status !== "unverified" && (
+          <p className="mt-2 text-sm text-navy">
+            <span className="font-medium">Follow-up:</span> {item.question}
+          </p>
+        )}
 
-          {item.handling === "ask" && item.question && item.status !== "unverified" && (
-            <p className="mt-2 text-sm text-navy">
-              <span className="font-medium">Follow-up:</span> {item.question}
-            </p>
-          )}
-
-          {item.handling === "suggest_default" && item.suggestedDefault && item.status !== "unverified" && (
+        {item.handling === "suggest_default" &&
+          item.suggestedDefault &&
+          item.status !== "unverified" && (
             <div className="mt-3">
               <p className="text-sm text-navy">
                 <span className="font-medium">Suggested default:</span> {item.suggestedDefault}
@@ -195,36 +232,16 @@ function DecisionCard({
                   Rejected — this default will not appear in the brief, checklist or questions.
                 </p>
               ) : (
-                <div className="mt-2 flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onUpdate(item.id, { decision: "accepted" })}
-                    aria-pressed={item.decision === "accepted"}
-                    className={`rounded px-3 py-1.5 text-xs font-medium transition-colors focus-ring ${
-                      item.decision === "accepted"
-                        ? "bg-teal text-white"
-                        : "border border-cream-line bg-cream text-navy hover:border-teal"
-                    }`}
-                  >
-                    Accept
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onUpdate(item.id, { decision: "rejected" })}
-                    aria-pressed={item.decision === "rejected"}
-                    className={`rounded px-3 py-1.5 text-xs font-medium transition-colors focus-ring ${
-                      (item.decision as DecisionItem["decision"]) === "rejected"
-                        ? "bg-navy text-white"
-                        : "border border-cream-line bg-cream text-navy hover:border-navy"
-                    }`}
-                  >
-                    Reject
-                  </button>
-                </div>
+                <DefaultAcceptReject
+                  item={item}
+                  onAccept={() => onUpdate(item.id, { decision: "accepted" })}
+                  onReject={() => onUpdate(item.id, { decision: "rejected" })}
+                />
               )}
             </div>
           )}
-        </div>
+
+        {!interactive && item.status !== "unverified" && item.handling !== "none" && null}
       </div>
     </li>
   );

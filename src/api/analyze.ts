@@ -2,7 +2,7 @@
  * Client calls the /analyze function through the Supabase Functions endpoint.
  * No tables, no auth, no stored data.
  */
-import type { AnalyzeResponse } from "../shared/schemas";
+import { analyzeResponseSchema, type AnalyzeResponse } from "../shared/schemas";
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string;
@@ -53,18 +53,13 @@ export async function analyzeRequest(text: string): Promise<AnalyzeResponse> {
     );
   }
 
-  if (
-    !body ||
-    typeof body !== "object" ||
-    !("goal" in body) ||
-    !("workType" in body) ||
-    !Array.isArray((body as { items?: unknown }).items)
-  ) {
+  const parsed = analyzeResponseSchema.safeParse(body);
+  if (!parsed.success) {
     throw new AnalyzeClientError(
       "bad_response",
       "The analysis service returned an unexpected answer. Please try again."
     );
   }
 
-  return body as AnalyzeResponse;
+  return parsed.data;
 }

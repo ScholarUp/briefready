@@ -59,15 +59,31 @@ export const analyzeRequestSchema = z.object({
 
 export type AnalyzeRequest = z.infer<typeof analyzeRequestSchema>;
 
+/** Shape of one analysed decision as returned by the server (post quote check). */
+export const processedItemSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  status: z.enum(["confirmed", "unclear", "missing", "unverified"]),
+  handling: z.enum(["none", "ask", "suggest_default", "leave_out"]),
+  why: z.string(),
+  quote: z.string().nullable(),
+  quoteStart: z.number().int().nullable(),
+  quoteEnd: z.number().int().nullable(),
+  question: z.string().nullable(),
+  suggestedDefault: z.string().nullable(),
+  priority: z.number().int(),
+  decision: z.enum(["accepted", "rejected"]),
+});
+
 /** Full server response, after quote verification and post-processing. */
 export const analyzeResponseSchema = z.object({
   goal: z.string(),
   workType: z.string(),
   needsExpertReview: z.boolean(),
   expertReviewNote: z.string().nullable(),
-  items: z.array(z.string()),
-  unverified: z.array(z.string()),
-  questions: z.array(z.string()),
+  items: z.array(processedItemSchema),
+  unverifiedIds: z.array(z.string()),
+  requestText: z.string(),
 });
 
 export type AnalyzeResponse = z.infer<typeof analyzeResponseSchema>;

@@ -4,12 +4,7 @@ import { checkQuote } from "./quoteCheck";
 export type ItemStatus = "confirmed" | "unclear" | "missing" | "unverified";
 export type Handling = "none" | "ask" | "suggest_default" | "leave_out";
 
-export type DecisionState =
-  | "accepted"
-  | "rejected"
-  | { kind: "edited"; text: string };
-
-/** A decision after quote verification and user review. */
+/** A decision after quote verification. */
 export interface DecisionItem {
   id: string;
   label: string;
@@ -17,15 +12,13 @@ export interface DecisionItem {
   handling: Handling;
   why: string;
   quote: string | null;
-  /** Highlight range in the original request, when verified. */
+  /** Highlight range in the original request, when the quote verified. */
   quoteStart: number | null;
   quoteEnd: number | null;
   question: string | null;
   suggestedDefault: string | null;
   priority: number;
-  decision: DecisionState;
-  /** True when the item was removed from outputs via the "Remove" action. */
-  removedFromOutputs: boolean;
+  decision: "accepted" | "rejected";
 }
 
 export interface ProcessedAnalysis {
@@ -34,15 +27,20 @@ export interface ProcessedAnalysis {
   needsExpertReview: boolean;
   expertReviewNote: string | null;
   items: DecisionItem[];
-  /** ids of items that failed quote verification */
+  /** ids of confirmed/unclear items whose quote failed verification */
   unverifiedIds: string[];
 }
 
 export const MAX_QUESTIONS = 7;
 
 /**
- * Verify every quote, split verified/unverified, and keep nothing that the
- * model asserted about the client without a quote. Pure function.
+ * Verify every quote and split the model's claims into trustworthy and
+ * unverified. Pure function, shared by the server function and the tests.
+ *
+ * - confirmed/unclear with a verified quote keep their status and positions.
+ * - confirmed/unclear whose quote fails become "unverified": still visible in
+ *   review (with a warning) but excluded from every output.
+ * - leave_out items are dropped entirely: never shown as problems.
  */
 export function processAnalysis(
   requestText: string,
@@ -52,24 +50,23 @@ export function processAnalysis(
   const unverifiedIds: string[] = [];
 
   for (const item of comparison.items) {
-    const needsQuote = item.status === "confirmed" || item.status === "unclear";
+    if (item.handling === "leave_out") continue;
 
+    const needsQuote = item.status === "confirmed" || item.status === "unclear";
     if (needsQuote) {
-      if (!item.quote) {
+      const check = item.quote ? checkQuote(requestText, item.quote) : null;
+      if (!check || !check.verified) {
         unverifiedIds.push(item.id);
+        items.push(toDecisionItem(item, "unverified", null, null));
         continue;
       }
-      const check = checkQuote(requestText, item.quote);
-      if (!check.verified) {
-        unverifiedIds.push(item.id);
-        continue;
-      }
-      items.push(toDecisionItem(item, check.match!.start, check.match!.end));
+      items.push(
+        toDecisionItem(item, item.status, check.match!.start, check.match!.end)
+      );
       continue;
     }
 
-    // missing or leave_out items carry no quote.
-    items.push(toDecisionItem(item, null, null));
+    items.push(toDecisionItem(item, item.status, null, null));
   }
 
   return {
@@ -84,16 +81,14 @@ export function processAnalysis(
 
 function toDecisionItem(
   item: ComparisonItem,
+  status: ItemStatus,
   start: number | null,
   end: number | null
 ): DecisionItem {
   return {
     id: item.id,
     label: item.label,
-    status:
-      item.status === "confirmed" || item.status === "unclear" || item.status === "missing"
-        ? item.status
-        : "missing",
+    status,
     handling: item.handling,
     why: item.why,
     quote: item.quote,
@@ -102,26 +97,30 @@ function toDecisionItem(
     question: item.question,
     suggestedDefault: item.suggestedDefault,
     priority: item.priority,
-    decision: item.suggestedDefault ? { kind: "edited", text: "" } : "accepted",
-    removedFromOutputs: false,
+    decision: "accepted",
   };
 }
 
 /**
- * Build the question list: verified/missing items with handling "ask",
- * ranked by priority, deduplicated, capped at 7.
+ * Build the question list: items with handling "ask" whose quote verified
+ * (or which are missing), ranked by priority, deduplicated, capped at 7.
  */
-export function buildQuestions(items: DecisionItem[]): string[] {
-  const questions = items
-    .filter((i) => i.handling === "ask" && i.question && !i.removedFromOutputs)
-    .filter((i) => i.decision !== "rejected")
+export function buildQuestions(items: DecisionItem[]): QuestionEntry[] {
+  const candidates = items
+    .filter(
+      (i) =>
+        i.handling === "ask" &&
+        i.question &&
+        i.status !== "unverified" &&
+        i.decision !== "rejected"
+    )
     .sort((a, b) => a.priority - b.priority)
-    .map((i) => i.question as string);
+    .map((i) => ({ id: `q:${i.id}`, text: i.question as string }));
 
   const seen = new Set<string>();
-  const unique: string[] = [];
-  for (const q of questions) {
-    const key = normaliseForDedupe(q);
+  const unique: QuestionEntry[] = [];
+  for (const q of candidates) {
+    const key = normaliseForDedupe(q.text);
     if (seen.has(key)) continue;
     seen.add(key);
     unique.push(q);
@@ -133,21 +132,8 @@ function normaliseForDedupe(q: string): string {
   return q.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 
-/** Brief line for an item: its confirmed content, or "To be confirmed". */
-export function briefLineFor(item: DecisionItem): string | null {
-  if (item.removedFromOutputs || item.decision === "rejected") return null;
-  if (item.handling === "leave_out") return null;
-
-  if (item.status === "confirmed" && item.decision !== "rejected") {
-    return item.quote?.trim() || null;
-  }
-  if (item.decision === "accepted" && item.suggestedDefault && item.handling === "suggest_default") {
-    return item.suggestedDefault;
-  }
-  return "To be confirmed";
-}
-
 export interface ChecklistEntry {
+  /** stable id, prefixed to avoid collisions with brief/question ids */
   id: string;
   text: string;
   source: "confirmed" | "accepted-default" | "unresolved";
@@ -160,11 +146,10 @@ export interface ChecklistEntry {
 export function buildChecklist(items: DecisionItem[]): ChecklistEntry[] {
   const entries: ChecklistEntry[] = [];
   for (const item of items) {
-    if (item.removedFromOutputs || item.decision === "rejected") continue;
-    if (item.handling === "leave_out") continue;
+    if (item.status === "unverified" || item.decision === "rejected") continue;
 
     if (item.status === "confirmed" && item.quote) {
-      entries.push({ id: item.id, text: item.quote.trim(), source: "confirmed" });
+      entries.push({ id: `check:${item.id}`, text: item.quote.trim(), source: "confirmed" });
       continue;
     }
     if (
@@ -172,23 +157,39 @@ export function buildChecklist(items: DecisionItem[]): ChecklistEntry[] {
       item.decision === "accepted" &&
       item.suggestedDefault
     ) {
-      entries.push({ id: item.id, text: item.suggestedDefault, source: "accepted-default" });
+      entries.push({
+        id: `check:${item.id}`,
+        text: item.suggestedDefault,
+        source: "accepted-default",
+      });
       continue;
     }
-    entries.push({ id: item.id, text: "To be confirmed", source: "unresolved" });
+    entries.push({ id: `check:${item.id}`, text: "To be confirmed", source: "unresolved" });
   }
   return entries;
 }
 
+export interface BriefLine {
+  /** stable id so manual edits survive regeneration */
+  id: string;
+  text: string;
+}
+
 export interface BriefSection {
+  id: string;
   heading: string;
-  lines: string[];
+  lines: BriefLine[];
+}
+
+export interface QuestionEntry {
+  id: string;
+  text: string;
 }
 
 export interface GeneratedOutputs {
   brief: BriefSection[];
   checklist: ChecklistEntry[];
-  questions: string[];
+  questions: QuestionEntry[];
 }
 
 /**
@@ -196,18 +197,15 @@ export interface GeneratedOutputs {
  * can consume them without touching the UI.
  */
 export function generateOutputs(analysis: ProcessedAnalysis): GeneratedOutputs {
-  const items = analysis.items;
-  const scope: string[] = [];
-  const open: string[] = [];
-  const approach: string[] = [];
+  const scope: BriefLine[] = [];
+  const open: BriefLine[] = [];
+  const approach: BriefLine[] = [];
 
-  for (const item of items) {
-    if (item.handling === "leave_out" || item.removedFromOutputs || item.decision === "rejected") {
-      continue;
-    }
-    if (item.status === "confirmed") {
-      const line = item.quote?.trim();
-      if (line) scope.push(line);
+  for (const item of analysis.items) {
+    if (item.status === "unverified" || item.decision === "rejected") continue;
+
+    if (item.status === "confirmed" && item.quote) {
+      scope.push({ id: `scope:${item.id}`, text: item.quote.trim() });
       continue;
     }
     if (
@@ -215,41 +213,59 @@ export function generateOutputs(analysis: ProcessedAnalysis): GeneratedOutputs {
       item.decision === "accepted" &&
       item.suggestedDefault
     ) {
-      scope.push(item.suggestedDefault);
+      scope.push({ id: `scope:${item.id}`, text: item.suggestedDefault });
       continue;
     }
-    const line = item.label.trim();
-    if (line) open.push(`${line}: to be confirmed`);
-  }
+    open.push({ id: `open:${item.id}`, text: `${item.label}: to be confirmed` });
 
-  for (const item of items) {
-    if (item.handling === "leave_out" || item.removedFromOutputs || item.decision === "rejected") {
-      continue;
-    }
     if (item.status === "missing" && item.why) {
-      approach.push(item.why);
+      approach.push({ id: `why:${item.id}`, text: item.why });
     }
   }
 
   const brief: BriefSection[] = [
-    { heading: "Goal", lines: [analysis.goal || "To be confirmed"] },
-    { heading: "Type of work", lines: [analysis.workType || "To be confirmed"] },
-    { heading: "Agreed scope", lines: scope.length ? scope : ["To be confirmed"] },
-    { heading: "To be confirmed", lines: open.length ? open : ["Nothing outstanding."] },
+    {
+      id: "sec-goal",
+      heading: "Goal",
+      lines: [{ id: "goal", text: analysis.goal || "To be confirmed" }],
+    },
+    {
+      id: "sec-worktype",
+      heading: "Type of work",
+      lines: [{ id: "worktype", text: analysis.workType || "To be confirmed" }],
+    },
+    {
+      id: "sec-scope",
+      heading: "Agreed scope",
+      lines: scope.length ? scope : [{ id: "scope-empty", text: "To be confirmed" }],
+    },
+    {
+      id: "sec-open",
+      heading: "To be confirmed",
+      lines: open.length ? open : [{ id: "open-empty", text: "Nothing outstanding." }],
+    },
   ];
   if (approach.length) {
-    brief.push({ heading: "Why these points matter", lines: approach });
+    brief.push({ id: "sec-why", heading: "Why these points matter", lines: approach });
   }
   if (analysis.needsExpertReview) {
     brief.push({
+      id: "sec-expert",
       heading: "Needs expert review",
-      lines: [analysis.expertReviewNote || "This work touches regulated or safety-critical ground; a qualified professional should review it."],
+      lines: [
+        {
+          id: "expert",
+          text:
+            analysis.expertReviewNote ||
+            "This work touches regulated or safety-critical ground; a qualified professional should review it.",
+        },
+      ],
     });
   }
 
   return {
     brief,
-    checklist: buildChecklist(items),
-    questions: buildQuestions(items),
+    checklist: buildChecklist(analysis.items),
+    questions: buildQuestions(analysis.items),
   };
 }

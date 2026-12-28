@@ -1,12 +1,6 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { analyzeRequest, AnalyzeClientError } from "./api/analyze";
-import {
-  processAnalysis,
-  generateOutputs,
-  type ProcessedAnalysis,
-  type DecisionItem,
-} from "./shared/outputs";
-import type { GeneratedOutputs } from "./shared/outputs";
+import { processAnalysis, type ProcessedAnalysis, type DecisionItem } from "./shared/outputs";
 import InputScreen from "./components/InputScreen";
 import ReviewScreen from "./components/ReviewScreen";
 import OutputsTabs from "./components/OutputsTabs";
@@ -21,7 +15,6 @@ export default function App() {
   const [stage, setStage] = useState<Stage>("input");
   const [requestText, setRequestText] = useState("");
   const [analysis, setAnalysis] = useState<ProcessedAnalysis | null>(null);
-  const [outputs, setOutputs] = useState<GeneratedOutputs | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<{ message: string; retryInSeconds: number | null } | null>(
     null
@@ -33,16 +26,15 @@ export default function App() {
     setError(null);
     try {
       const response = await analyzeRequest(text);
-      const processed = processAnalysis(text, response as never);
-      setAnalysis(processed);
-      setOutputs(generateOutputs(processed));
+      setAnalysis(processAnalysis(text, response));
       setStage("review");
     } catch (err) {
       if (err instanceof AnalyzeClientError) {
         setError({ message: err.message, retryInSeconds: err.retryAfterSeconds });
       } else {
         setError({
-          message: "Something went wrong while analysing. Your text is still here — please try again.",
+          message:
+            "Something went wrong while analysing. Your text is still here — please try again.",
           retryInSeconds: null,
         });
       }
@@ -52,25 +44,19 @@ export default function App() {
   };
 
   const updateItem = (id: string, patch: Partial<DecisionItem>) => {
-    setAnalysis((prev) => {
-      if (!prev) return prev;
-      const next: ProcessedAnalysis = {
-        ...prev,
-        items: prev.items.map((i) => (i.id === id ? { ...i, ...patch } : i)),
-      };
-      setOutputs(generateOutputs(next));
-      return next;
-    });
+    setAnalysis((prev) =>
+      prev
+        ? { ...prev, items: prev.items.map((i) => (i.id === id ? { ...i, ...patch } : i)) }
+        : prev
+    );
   };
 
-  const goBackToReview = () => setStage("review");
-
-  const header = useMemo(
-    () => (
+  return (
+    <div className="min-h-screen">
       <header className="border-b border-cream-line bg-cream-card">
         <div className="mx-auto flex max-w-6xl items-baseline justify-between px-4 py-5 sm:px-6">
           <div>
-            <h1 className="text-2xl font-semibold tracking-tight text-navy sm:text-3xl">
+            <h1 className="font-serif text-2xl font-semibold tracking-tight text-navy sm:text-3xl">
               BriefReady
             </h1>
             <p className="mt-1 font-serif text-sm italic text-navy-muted sm:text-base">
@@ -83,13 +69,7 @@ export default function App() {
           </p>
         </div>
       </header>
-    ),
-    []
-  );
 
-  return (
-    <div className="min-h-screen">
-      {header}
       <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
         {stage === "input" && (
           <InputScreen
@@ -106,22 +86,17 @@ export default function App() {
           <ReviewScreen
             requestText={requestText}
             analysis={analysis}
-            outputs={outputs!}
             onUpdateItem={updateItem}
             onContinue={() => setStage("outputs")}
-            onEditRequest={() => {
-              setStage("input");
-            }}
+            onEditRequest={() => setStage("input")}
           />
         )}
-        {stage === "outputs" && analysis && outputs && (
-          <OutputsTabs
-            outputs={outputs}
-            onBack={goBackToReview}
-          />
+        {stage === "outputs" && analysis && (
+          <OutputsTabs analysis={analysis} onBack={() => setStage("review")} />
         )}
         <QuoteCheckDemo />
       </main>
+
       <footer className="border-t border-cream-line py-6 text-center text-xs text-navy-faint">
         Your text is sent to an external AI and is not saved. Do not paste passwords or private
         records.

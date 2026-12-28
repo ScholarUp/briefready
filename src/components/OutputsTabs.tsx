@@ -1,8 +1,14 @@
-import { useState } from "react";
-import type { GeneratedOutputs } from "../shared/outputs";
+import { useMemo, useState } from "react";
+import {
+  generateOutputs,
+  type BriefSection,
+  type ChecklistEntry,
+  type ProcessedAnalysis,
+  type QuestionEntry,
+} from "../shared/outputs";
 
 interface Props {
-  outputs: GeneratedOutputs;
+  analysis: ProcessedAnalysis;
   onBack: () => void;
 }
 
@@ -14,8 +20,43 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "questions", label: "Questions" },
 ];
 
-export default function OutputsTabs({ outputs, onBack }: Props) {
+/**
+ * Outputs are regenerated from the analysis, then merged with the user's
+ * manual edits by stable id. Accepting or rejecting a default elsewhere never
+ * overwrites an edited line: the edit wins for entries that still exist.
+ */
+function useEditedOutputs(analysis: ProcessedAnalysis) {
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  const [removed, setRemoved] = useState<Record<string, boolean>>({});
+
+  const outputs = useMemo(() => generateOutputs(analysis), [analysis]);
+
+  const applyEdits = <T extends { id: string; text: string }>(entries: T[]): T[] =>
+    entries
+      .filter((e) => !removed[e.id])
+      .map((e) => (edits[e.id] !== undefined ? { ...e, text: edits[e.id] } : e));
+
+  const brief = useMemo(
+    () =>
+      outputs.brief
+        .filter((s) => !removed[s.id])
+        .map((s) => ({ ...s, lines: applyEdits(s.lines) })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [outputs, edits, removed]
+  );
+
+  return {
+    brief,
+    checklist: applyEdits(outputs.checklist),
+    questions: applyEdits(outputs.questions),
+    edit: (id: string, text: string) => setEdits((p) => ({ ...p, [id]: text })),
+    remove: (id: string) => setRemoved((p) => ({ ...p, [id]: true })),
+  };
+}
+
+export default function OutputsTabs({ analysis, onBack }: Props) {
   const [tab, setTab] = useState<Tab>("brief");
+  const edited = useEditedOutputs(analysis);
 
   return (
     <div>
@@ -58,9 +99,13 @@ export default function OutputsTabs({ outputs, onBack }: Props) {
       </div>
 
       <div className="mt-6">
-        {tab === "brief" && <BriefPanel outputs={outputs} />}
-        {tab === "checklist" && <ChecklistPanel outputs={outputs} />}
-        {tab === "questions" && <QuestionsPanel outputs={outputs} />}
+        {tab === "brief" && <BriefPanel sections={edited.brief} onEdit={edited.edit} onRemove={edited.remove} />}
+        {tab === "checklist" && (
+          <ChecklistPanel entries={edited.checklist} onEdit={edited.edit} onRemove={edited.remove} />
+        )}
+        {tab === "questions" && (
+          <QuestionsPanel questions={edited.questions} onEdit={edited.edit} onRemove={edited.remove} />
+        )}
       </div>
     </div>
   );
@@ -88,21 +133,22 @@ function CopyButton({ getText, label }: { getText: () => string; label: string }
   );
 }
 
-function BriefPanel({ outputs }: { outputs: GeneratedOutputs }) {
-  const [sections, setSections] = useState(outputs.brief);
-  const [removed, setRemoved] = useState<Record<number, boolean>>({});
-
-  const visible = sections
-    .map((s, i) => ({ ...s, index: i }))
-    .filter((s) => !removed[s.index]);
-
+function BriefPanel({
+  sections,
+  onEdit,
+  onRemove,
+}: {
+  sections: BriefSection[];
+  onEdit: (id: string, text: string) => void;
+  onRemove: (id: string) => void;
+}) {
   const asText = () =>
-    visible
+    sections
       .map(
         (s) =>
           `${s.heading}\n${s.lines
-            .filter((l) => l.trim().length > 0)
-            .map((l) => `- ${l}`)
+            .filter((l) => l.text.trim().length > 0)
+            .map((l) => `- ${l.text}`)
             .join("\n")}`
       )
       .join("\n\n");
@@ -113,45 +159,29 @@ function BriefPanel({ outputs }: { outputs: GeneratedOutputs }) {
         <CopyButton getText={asText} label="brief" />
       </div>
       <div className="mt-4 space-y-6">
-        {visible.map((section) => (
-          <div key={section.index} className="rounded-md border border-cream-line bg-cream-card p-4 shadow-sm">
+        {sections.map((section) => (
+          <div
+            key={section.id}
+            className="rounded-md border border-cream-line bg-cream-card p-4 shadow-sm"
+          >
             <div className="flex items-baseline justify-between gap-2">
               <h3 className="font-serif text-lg text-navy">{section.heading}</h3>
               <button
                 type="button"
-                onClick={() => setRemoved((p) => ({ ...p, [section.index]: true }))}
+                onClick={() => onRemove(section.id)}
                 className="text-xs text-navy-faint underline hover:text-navy focus-ring"
               >
                 Remove section
               </button>
             </div>
             <ul className="mt-2 space-y-2">
-              {section.lines.map((line, idx) => (
-                <li key={idx} className="flex items-start gap-2">
-                  <EditableLine
-                    value={line}
-                    onChange={(v) =>
-                      setSections((prev) =>
-                        prev.map((s, si) =>
-                          si === section.index
-                            ? { ...s, lines: s.lines.map((l, li) => (li === idx ? v : l)) }
-                            : s
-                        )
-                      )
-                    }
-                  />
+              {section.lines.map((line) => (
+                <li key={line.id} className="flex items-start gap-2">
+                  <EditableLine value={line.text} onChange={(v) => onEdit(line.id, v)} />
                   <button
                     type="button"
-                    onClick={() =>
-                      setSections((prev) =>
-                        prev.map((s, si) =>
-                          si === section.index
-                            ? { ...s, lines: s.lines.filter((_, li) => li !== idx) }
-                            : s
-                        )
-                      )
-                    }
-                    aria-label={`Remove line: ${line}`}
+                    onClick={() => onRemove(line.id)}
+                    aria-label={`Remove line: ${line.text}`}
                     className="mt-1 text-xs text-navy-faint underline hover:text-navy focus-ring"
                   >
                     Remove
@@ -166,11 +196,16 @@ function BriefPanel({ outputs }: { outputs: GeneratedOutputs }) {
   );
 }
 
-function ChecklistPanel({ outputs }: { outputs: GeneratedOutputs }) {
-  const [entries, setEntries] = useState(outputs.checklist);
-
-  const asText = () =>
-    entries.map((e, i) => `${i + 1}. ${e.text}`).join("\n");
+function ChecklistPanel({
+  entries,
+  onEdit,
+  onRemove,
+}: {
+  entries: ChecklistEntry[];
+  onEdit: (id: string, text: string) => void;
+  onRemove: (id: string) => void;
+}) {
+  const asText = () => entries.map((e, i) => `${i + 1}. ${e.text}`).join("\n");
 
   return (
     <section role="tabpanel" id="panel-checklist" aria-labelledby="tab-checklist">
@@ -178,9 +213,9 @@ function ChecklistPanel({ outputs }: { outputs: GeneratedOutputs }) {
         <CopyButton getText={asText} label="checklist" />
       </div>
       <ol className="mt-4 space-y-2">
-        {entries.map((entry, idx) => (
+        {entries.map((entry) => (
           <li
-            key={`${entry.id}-${idx}`}
+            key={entry.id}
             className="flex items-start gap-3 rounded-md border border-cream-line bg-cream-card p-3 shadow-sm"
           >
             <input
@@ -189,21 +224,16 @@ function ChecklistPanel({ outputs }: { outputs: GeneratedOutputs }) {
               aria-label={`Done: ${entry.text}`}
             />
             <div className="min-w-0 flex-1">
-              <EditableLine
-                value={entry.text}
-                onChange={(v) =>
-                  setEntries((prev) =>
-                    prev.map((e, i) => (i === idx ? { ...e, text: v } : e))
-                  )
-                }
-              />
+              <EditableLine value={entry.text} onChange={(v) => onEdit(entry.id, v)} />
               {entry.source === "unresolved" && (
-                <p className="mt-1 text-xs text-status-unclear">Still open — confirm with the client.</p>
+                <p className="mt-1 text-xs text-status-unclear">
+                  Still open — confirm with the client.
+                </p>
               )}
             </div>
             <button
               type="button"
-              onClick={() => setEntries((prev) => prev.filter((_, i) => i !== idx))}
+              onClick={() => onRemove(entry.id)}
               aria-label={`Remove item: ${entry.text}`}
               className="mt-1 text-xs text-navy-faint underline hover:text-navy focus-ring"
             >
@@ -216,10 +246,16 @@ function ChecklistPanel({ outputs }: { outputs: GeneratedOutputs }) {
   );
 }
 
-function QuestionsPanel({ outputs }: { outputs: GeneratedOutputs }) {
-  const [questions, setQuestions] = useState(outputs.questions);
-
-  const asText = () => questions.map((q, i) => `${i + 1}. ${q}`).join("\n");
+function QuestionsPanel({
+  questions,
+  onEdit,
+  onRemove,
+}: {
+  questions: QuestionEntry[];
+  onEdit: (id: string, text: string) => void;
+  onRemove: (id: string) => void;
+}) {
+  const asText = () => questions.map((q, i) => `${i + 1}. ${q.text}`).join("\n");
 
   return (
     <section role="tabpanel" id="panel-questions" aria-labelledby="tab-questions">
@@ -232,24 +268,21 @@ function QuestionsPanel({ outputs }: { outputs: GeneratedOutputs }) {
         </p>
       ) : (
         <ol className="mt-4 space-y-2">
-          {questions.map((q, idx) => (
+          {questions.map((q) => (
             <li
-              key={idx}
+              key={q.id}
               className="flex items-start gap-3 rounded-md border border-cream-line bg-cream-card p-3 shadow-sm"
             >
-              <span className="mt-1 text-sm font-medium text-navy-faint">{idx + 1}.</span>
+              <span className="mt-1 text-sm font-medium text-navy-faint">
+                {questions.indexOf(q) + 1}.
+              </span>
               <div className="min-w-0 flex-1">
-                <EditableLine
-                  value={q}
-                  onChange={(v) =>
-                    setQuestions((prev) => prev.map((item, i) => (i === idx ? v : item)))
-                  }
-                />
+                <EditableLine value={q.text} onChange={(v) => onEdit(q.id, v)} />
               </div>
               <button
                 type="button"
-                onClick={() => setQuestions((prev) => prev.filter((_, i) => i !== idx))}
-                aria-label={`Remove question: ${q}`}
+                onClick={() => onRemove(q.id)}
+                aria-label={`Remove question: ${q.text}`}
                 className="mt-1 text-xs text-navy-faint underline hover:text-navy focus-ring"
               >
                 Remove

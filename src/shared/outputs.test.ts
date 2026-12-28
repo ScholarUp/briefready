@@ -1,12 +1,19 @@
 import { describe, it, expect } from "vitest";
 import { comparisonSchema, type Comparison } from "./schemas";
-import { processAnalysis, generateOutputs, MAX_QUESTIONS } from "./outputs";
+import {
+  processAnalysis,
+  generateOutputs,
+  buildQuestions,
+  MAX_QUESTIONS,
+} from "./outputs";
 
 const REQUEST =
   "We need a 30-second promo video for our vitamin C serum launch on Instagram and TikTok. Bright, fresh look. Draft within two weeks. Budget around $800.";
 
 function makeComparison(overrides: Partial<Comparison> = {}): Comparison {
   return comparisonSchema.parse({
+    goal: "Promote the vitamin C serum launch on social media",
+    workType: "Short-form video editing",
     needsExpertReview: false,
     expertReviewNote: null,
     items: [
@@ -39,7 +46,7 @@ function makeComparison(overrides: Partial<Comparison> = {}): Comparison {
         quote: "Bright, fresh look",
         why: "Vague enough to need a conversation",
         handling: "ask",
-        question: "What does 'bright and fresh' mean to you in practice?",
+        question: "What does bright and fresh mean to you in practice?",
         suggestedDefault: null,
         priority: 3,
       },
@@ -71,87 +78,115 @@ function makeComparison(overrides: Partial<Comparison> = {}): Comparison {
 }
 
 describe("processAnalysis", () => {
-  it("keeps confirmed items with verified quotes", () => {
+  it("keeps confirmed items with verified quotes and returns original positions", () => {
     const result = processAnalysis(REQUEST, makeComparison());
     const length = result.items.find((i) => i.id === "length");
     expect(length?.status).toBe("confirmed");
-    expect(length?.quoteStart).not.toBeNull();
     expect(REQUEST.slice(length!.quoteStart!, length!.quoteEnd!)).toBe("30-second promo video");
   });
 
-  it("marks items with altered quotes as unverifiable and excludes them", () => {
+  it("marks items with altered quotes as unverified but keeps them visible", () => {
     const comparison = makeComparison();
-    (comparison.items[0] as { quote: string }).quote =
-      "30-second promo video for our vitamin C serum launch next spring";
+    const length = comparison.items.find((i) => i.id === "length")!;
+    length.quote = "30-second promo video for our vitamin C serum launch next spring";
     const result = processAnalysis(REQUEST, comparison);
-    expect(result.items.find((i) => i.id === "length")).toBeUndefined();
+    const item = result.items.find((i) => i.id === "length");
+    expect(item?.status).toBe("unverified");
     expect(result.unverifiedIds).toContain("length");
   });
 
   it("never lets an unverified item reach the outputs", () => {
     const comparison = makeComparison();
-    (comparison.items[1] as { quote: string }).quote = "Instagram, TikTok and LinkedIn";
+    const platforms = comparison.items.find((i) => i.id === "platforms")!;
+    platforms.quote = "Instagram, TikTok and LinkedIn";
     const outputs = generateOutputs(processAnalysis(REQUEST, comparison));
-    const allText = JSON.stringify(outputs);
-    expect(allText).not.toContain("LinkedIn");
+    expect(JSON.stringify(outputs)).not.toContain("LinkedIn");
   });
 
   it("treats unclear items with verified quotes as unresolved in outputs", () => {
     const result = processAnalysis(REQUEST, makeComparison());
     const outputs = generateOutputs(result);
     const open = outputs.brief.find((s) => s.heading === "To be confirmed");
-    expect(open?.lines.join(" ")).toContain("Visual style");
+    expect(open?.lines.map((l) => l.text).join(" ")).toContain("Visual style");
+  });
+
+  it("drops leave_out items entirely", () => {
+    const result = processAnalysis(REQUEST, makeComparison());
+    expect(result.items.find((i) => i.id === "seo")).toBeUndefined();
+    expect(JSON.stringify(generateOutputs(result))).not.toContain("SEO keywords");
   });
 });
 
 describe("question limit", () => {
-  it("caps questions at 7 and drops duplicates", () => {
-    const items = Array.from({ length: 10 }, (_, i) => ({
+  function manyQuestionItems(count: number, text: (i: number) => string) {
+    return Array.from({ length: count }, (_, i) => ({
       id: `q${i}`,
       label: `Decision ${i}`,
       status: "missing" as const,
       quote: null,
       why: "Not stated",
       handling: "ask" as const,
-      question: i < 8 ? "Same repeated question" : `Unique question ${i}`,
+      question: text(i),
       suggestedDefault: null,
       priority: i + 1,
     }));
-    const comparison = comparisonSchema.parse({
-      needsExpertReview: false,
-      expertReviewNote: null,
-      items,
-    });
-    const outputs = generateOutputs(processAnalysis(REQUEST, comparison));
+  }
+
+  it("caps questions at 7", () => {
+    const items = manyQuestionItems(10, (i) => `Question ${i}?`);
+    const questions = buildQuestions(processAnalysis(REQUEST, {
+      ...makeComparison({ items }),
+    }).items);
+    expect(questions.length).toBe(MAX_QUESTIONS);
+  });
+
+  it("drops near-duplicate questions", () => {
+    const items = manyQuestionItems(3, (i) => (i === 1 ? "question  0?" : `Question ${i}?`));
+    const questions = buildQuestions(
+      processAnalysis(REQUEST, { ...makeComparison({ items }) }).items
+    );
+    expect(questions.length).toBe(2);
+  });
+
+  it("ranks questions by priority, not by list order", () => {
+    const items = manyQuestionItems(2, (i) => `Question ${i}?`).reverse();
+    const questions = buildQuestions(
+      processAnalysis(REQUEST, { ...makeComparison({ items }) }).items
+    );
+    expect(questions[0].text).toBe("Question 0?");
+  });
+
+  it("generateOutputs also respects the cap", () => {
+    const items = manyQuestionItems(12, (i) => `Question ${i}?`);
+    const outputs = generateOutputs(
+      processAnalysis(REQUEST, { ...makeComparison({ items }) })
+    );
     expect(outputs.questions.length).toBeLessThanOrEqual(MAX_QUESTIONS);
-    expect(new Set(outputs.questions).size).toBe(outputs.questions.length);
+    expect(new Set(outputs.questions.map((q) => q.text)).size).toBe(outputs.questions.length);
   });
 });
 
 describe("rejected defaults stay out of outputs", () => {
   it("excludes a rejected suggested default from brief, checklist and questions", () => {
     const processed = processAnalysis(REQUEST, makeComparison());
-    const music = processed.items.find((i) => i.id === "music");
-    music!.decision = "rejected";
+    const music = processed.items.find((i) => i.id === "music")!;
+    music.decision = "rejected";
     const outputs = generateOutputs(processed);
 
     const all = JSON.stringify(outputs);
     expect(all).not.toContain("royalty-free library music");
-    expect(outputs.checklist.find((c) => c.id === "music")).toBeUndefined();
+    expect(outputs.checklist.find((c) => c.id === "check:music")).toBeUndefined();
   });
 
-  it("includes an accepted suggested default in the checklist", () => {
+  it("includes an accepted suggested default in the checklist and scope", () => {
     const processed = processAnalysis(REQUEST, makeComparison());
-    const music = processed.items.find((i) => i.id === "music");
-    music!.decision = "accepted";
+    const music = processed.items.find((i) => i.id === "music")!;
+    music.decision = "accepted";
     const outputs = generateOutputs(processed);
-    expect(outputs.checklist.find((c) => c.id === "music")?.text).toBe(
+    expect(outputs.checklist.find((c) => c.id === "check:music")?.text).toBe(
       "Use royalty-free library music"
     );
-  });
-
-  it("leaves leave_out items out of the outputs entirely", () => {
-    const outputs = generateOutputs(processAnalysis(REQUEST, makeComparison()));
-    expect(JSON.stringify(outputs)).not.toContain("SEO keywords");
+    const scope = outputs.brief.find((s) => s.heading === "Agreed scope");
+    expect(scope?.lines.map((l) => l.text)).toContain("Use royalty-free library music");
   });
 });
