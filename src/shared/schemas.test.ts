@@ -51,6 +51,8 @@ describe("comparisonSchema", () => {
 
   it("accepts a valid comparison response", () => {
     const result = comparisonSchema.safeParse({
+      goal: "Promote the serum launch",
+      workType: "Video editing",
       needsExpertReview: false,
       expertReviewNote: null,
       items: [validItem],

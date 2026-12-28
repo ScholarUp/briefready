@@ -246,3 +246,42 @@ function DecisionCard({
     </li>
   );
 }
+function DefaultAcceptReject({
+  item,
+  onAccept,
+  onReject,
+}: {
+  item: DecisionItem;
+  onAccept: () => void;
+  onReject: () => void;
+}) {
+  const accepted = item.decision === "accepted";
+  return (
+    <div className="mt-2 flex gap-2">
+      <button
+        type="button"
+        onClick={onAccept}
+        aria-pressed={accepted}
+        className={`rounded px-3 py-1.5 text-xs font-medium transition-colors focus-ring ${
+          accepted
+            ? "bg-teal text-white"
+            : "border border-cream-line bg-cream text-navy hover:border-teal"
+        }`}
+      >
+        Accept
+      </button>
+      <button
+        type="button"
+        onClick={onReject}
+        aria-pressed={item.decision === "rejected"}
+        className={`rounded px-3 py-1.5 text-xs font-medium transition-colors focus-ring ${
+          item.decision === "rejected"
+            ? "bg-navy text-white"
+            : "border border-cream-line bg-cream text-navy hover:border-navy"
+        }`}
+      >
+        Reject
+      </button>
+    </div>
+  );
+}

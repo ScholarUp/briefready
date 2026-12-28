@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { analyzeRequest, AnalyzeClientError } from "./api/analyze";
-import { processAnalysis, type ProcessedAnalysis, type DecisionItem } from "./shared/outputs";
+import type { ProcessedAnalysis, DecisionItem } from "./shared/outputs";
 import InputScreen from "./components/InputScreen";
 import ReviewScreen from "./components/ReviewScreen";
 import OutputsTabs from "./components/OutputsTabs";
@@ -26,7 +26,7 @@ export default function App() {
     setError(null);
     try {
       const response = await analyzeRequest(text);
-      setAnalysis(processAnalysis(text, response));
+      setAnalysis(response);
       setStage("review");
     } catch (err) {
       if (err instanceof AnalyzeClientError) {
