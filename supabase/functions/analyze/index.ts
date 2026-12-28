@@ -6,7 +6,7 @@
  * with Zod, every quote is verified against the original text, and nothing is
  * stored anywhere.
  */
-import { z } from "zod";
+import { z } from "npm:zod@^4.1.14";
 import {
   understandingSchema,
   comparisonSchema,
@@ -398,3 +398,5 @@ async function callWithRetry<T>(
   if (lastError instanceof Error && lastError.name === "AbortError") throw lastError;
   throw new SchemaError(`${label}: failed after retry`);
 }
+
+// deploy: rev 2

@@ -1,3 +1,4 @@
 # functions
 [functions.analyze]
 verify_jwt = false
+entrypoint = "./functions/analyze/index.ts"
