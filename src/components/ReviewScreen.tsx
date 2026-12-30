@@ -239,7 +239,12 @@ function DecisionCard({
               </p>
               {item.decision === "rejected" ? (
                 <p className="mt-2 text-xs text-muted">
-                  Rejected — this default will not appear in the brief, checklist or questions.
+                  Rejected — the suggested value will not appear in the brief, checklist or
+                  questions. This decision stays "To be confirmed".
+                </p>
+              ) : item.decision === "pending" ? (
+                <p className="mt-2 text-xs text-warning">
+                  Suggested, not yet agreed. Accept to use this value, or reject to leave it open.
                 </p>
               ) : (
                 <DefaultAcceptReject
