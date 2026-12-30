@@ -9,6 +9,7 @@
 import "dotenv/config";
 import express from "express";
 import path from "node:path";
+import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import {
@@ -442,9 +443,10 @@ async function callWithRetry<T>(
   throw new SchemaError(`${label}: failed after retry`);
 }
 
-// In production Express also serves the built frontend from dist/.
-if (process.env.NODE_ENV === "production") {
-  const distDir = path.join(__dirname, "..", "dist");
+// Serve the built frontend whenever dist/ exists, so any port the preview
+// opens shows the app (production mode or not).
+const distDir = path.join(__dirname, "..", "dist");
+if (existsSync(distDir)) {
   app.use(express.static(distDir));
   app.use((req, res, next) => {
     if (req.method !== "GET" && req.method !== "HEAD") {
