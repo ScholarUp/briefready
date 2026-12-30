@@ -277,8 +277,10 @@ function buildComparisonMessages(text: string, understanding: Understanding) {
   const system = [
     "You are a careful project analyst for freelancers.",
     "For each decision below, classify it against the client request:",
-    'status "confirmed": clearly stated by the client. You MUST provide an exact quote copied word-for-word from the request.',
-    'status "unclear": stated but too vague to agree on (e.g. "modern", "premium", "ASAP"). You MUST provide an exact quote.',
+    'status "confirmed": clearly stated by the client in specific, measurable terms. You MUST provide an exact quote copied word-for-word from the request.',
+    'status "unclear": stated but too vague, subjective or imprecise to agree on. Subjective or imprecise wording is ALWAYS "unclear", never "confirmed", even when the client wrote it explicitly. Examples: "bright and fresh", "premium", "modern", "around 30 seconds", "simple", "asap". You MUST provide an exact quote.',
+    'An "unclear" item MUST have BOTH an exact quote AND a follow-up question (handling "ask").',
+    'If one phrase contains both a firm fact and a vague word, split them into separate decisions: the firm fact can be "confirmed" with its own quote, the vague word is "unclear" with its own quote. Example: "a 30-second video with a premium feel" becomes one confirmed item for the 30-second duration and one unclear item for "premium feel".',
     'status "missing": not stated but matters. quote must be null.',
     'handling: "none" (no action needed), "ask" (needs a follow-up question), "suggest_default" (small, low-risk choice only), "leave_out" (irrelevant; never present it as a problem).',
     'For "ask" items write the question in plain language. At most 7 questions in total, ranked by impact and dependencies, no repeats.',
